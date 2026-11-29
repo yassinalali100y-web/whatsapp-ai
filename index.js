@@ -20,7 +20,7 @@ const model = genAI.getGenerativeModel({
 });
 
 // ⚠️ تأكد أن هذا هو رقمك الصحيح بصيغة دولية بدون + أو أصفار
-const PHONE_NUMBER = "9639XXXXXXXX"; 
+const PHONE_NUMBER = "963984670553"; 
 
 async function startBot() {
     const { state, saveCreds } = await useMultiFileAuthState('auth_info');
