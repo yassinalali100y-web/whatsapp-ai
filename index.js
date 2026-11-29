@@ -3,13 +3,11 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const express = require('express');
 const pino = require('pino');
 
-// سيرفر بسيط لإبقاء البوت متصلاً
 const app = express();
 const PORT = process.env.PORT || 3000;
-app.get('/', (req, res) => res.send('البوت شغال بنجاح! 🚀'));
+app.get('/', (req, res) => res.send('Bot is running! 🚀'));
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 
-// ربط الذكاء الاصطناعي
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const model = genAI.getGenerativeModel({
     model: "gemini-2.5-flash",
@@ -21,7 +19,7 @@ const model = genAI.getGenerativeModel({
     `
 });
 
-// ⚠️ اكتب رقم واتساب البوت هنا بالشكل الدولي بدون + أو أصفار (مثال: 9639xxxxxxxx)
+// ⚠️ تأكد أن هذا هو رقمك الصحيح بصيغة دولية بدون + أو أصفار
 const PHONE_NUMBER = "9639XXXXXXXX"; 
 
 async function startBot() {
@@ -29,7 +27,7 @@ async function startBot() {
 
     const sock = makeWASocket({
         auth: state,
-        logger: pino({ level: 'silent' }),
+        logger: pino({ level: 'info' }), // عرض التفاصيل لمعرفة أين يقف الكود
         printQRInTerminal: false,
         browser: ["Ubuntu", "Chrome", "20.0.04"]
     });
@@ -37,14 +35,15 @@ async function startBot() {
     if (!sock.authState.creds.registered) {
         setTimeout(async () => {
             try {
+                console.log("جاري طلب كود الربط من واتساب...");
                 let code = await sock.requestPairingCode(PHONE_NUMBER);
                 console.log(`\n========================================`);
                 console.log(`🔑 كود ربط الواتساب الخاص بك هو: ${code}`);
                 console.log(`========================================\n`);
             } catch (err) {
-                console.error("فشل طلب كود الربط:", err);
+                console.error("خطأ أثناء طلب كود الربط:", err);
             }
-        }, 3000);
+        }, 5000);
     }
 
     sock.ev.on('creds.update', saveCreds);
@@ -53,6 +52,7 @@ async function startBot() {
         const { connection, lastDisconnect } = update;
         if (connection === 'close') {
             const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+            console.log('انقطع الاتصال، إعادة المحاولة...', shouldReconnect);
             if (shouldReconnect) startBot();
         } else if (connection === 'open') {
             console.log('✅ تم الربط بنجاح! البوت جاهز للرد.');
