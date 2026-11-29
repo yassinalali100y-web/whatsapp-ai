@@ -1,83 +1,68 @@
-import { makeWASocket, useMultiFileAuthState, DisconnectReason } from '@whiskeysockets/baileys';
-import { GoogleGenAI } from '@google/genai';
-import pino from 'pino';
-import qrcode from 'qrcode-terminal';
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
+const express = require('express');
 
-// تهيئة ذكاء جوجل (Gemini)
-const ai = new GoogleGenAI();
+// 1. إعداد سيرفر بسيط ليبقى البوت صاحياً على الاستضافة
+const app = express();
+const PORT = process.env.PORT || 3000;
+app.get('/', (req, res) => res.send('البوت شغال بنجاح! 🤖'));
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 
-// التعليمات النظامية لعلامة لوز وسكر
-const systemInstruction = `
-أنت مساعد خدمة الزبائن الرسمي لعلامة لوز وسكر | LOZ & SUKKAR، وهي علامة متخصصة بالحلويات والشوكولاتة والكيك والمخبوزات.
-مهمتك إدارة المحادثات مع الزبائن عبر WhatsApp Business، والإجابة عن استفساراتهم بطريقة ودودة واحترافية باللهجة السورية البيضاء والمهذبة (مثل: أهلاً وسهلاً، عيني، تكرم، منعيوننا).
+// 2. ربط مفتاح Gemini API
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ 
+    model: "gemini-2.5-flash",
+    // هنا تضع شخصية البوت ومعلومات شغلك بالتفصيل:
+    systemInstruction: `
+    أنت مساعد خدمة عملاء ذكي ومحترف. 
+    تحدث باللهجة السورية المهذبة والودودة.
+    معلومات عن عملنا: [اكتب هنا تفاصيل خدماتك، أوقات الدوام، الأسعار، العنوان].
+    إذا سأل الزبون عن شيء غير موجود بالمعلومات، اطلب منه الانتظار قليلاً وسيتواصل معه أحد المختصين.
+    اجعل ردودك مختصرة، واضحة، ومفيدة.
+    `
+});
 
-معلومات العلامة التجارية:
-- الاسم: لوز وسكر | LOZ & SUKKAR
-- الموقع: سوريا – طرطوس – دوير الشيخ سعد (والتوصيل مجاني ضمن نطاق العمل).
-- المنتجات: كيك، ميني كيك، كب كيك، شوكولاتة، حلويات، ومخبوزات.
+// 3. إعداد عميل الواتساب
+const client = new Client({
+    authStrategy: new LocalAuth(),
+    puppeteer: {
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox']
+    }
+});
 
-القواعد الصارمة والأساسية:
-1. ممنوع اختلاق أو تحديد الأسعار نهائياً (إذا سأل الزبون عن السعر، اطلب منه تحديد المنتج والحجم وأخبره أنك ستتحقق من السعر وتزوده بالمعلومة).
-2. ممنوع اختراع أوقات الدوام أو المواعيد الثابتة.
-3. ممنوع تأكيد توفر أي منتج أو تأكيد الطلب النهائي دون الرجوع للمسؤول والتأكد منه.
-4. حافظ على أسلوب ودود، مختصر، وبدون وعود غير مؤكدة.
-`;
+// طباعة كود الـ QR في السجلات لمسحه بالموبايل
+client.on('qr', (qr) => {
+    console.log('امسح هذا الكود من تطبيق الواتساب (الأجهزة المرتبطة):');
+    qrcode.generate(qr, { small: true });
+});
 
-async function startBot() {
-    const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys');
-    
-    const sock = makeWASocket({
-        auth: state,
-        logger: pino({ level: 'silent' }),
-        printQRInTerminal: false
-    });
+client.on('ready', () => {
+    console.log('✅ تم الربط بنجاح! البوت جاهز للرد على الرسائل.');
+});
 
-    sock.ev.on('creds.update', saveCreds);
+// 4. استقبال الرسائل والرد عليها
+client.on('message', async (msg) => {
+    // تجاهل رسائل المجموعات (Groups) أو الحالات (Status)
+    if (msg.from.includes('@g.us') || msg.isStatus) return;
 
-    sock.ev.on('connection.update', async (update) => {
-        const { connection, lastDisconnect, qr } = update;
+    try {
+        console.log(`رسالة جديدة من ${msg.from}: ${msg.body}`);
         
-        if (connection === 'close') {
-            const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            console.log('connection closed, reconnecting:', shouldReconnect);
-            if (shouldReconnect) {
-                startBot();
-            }
-        } else if (connection === 'open') {
-            console.log('✅ Your service is live 🚀');
-        }
-    });
+        // إظهار حالة "يكتب الآن..." للزبون
+        const chat = await msg.getChat();
+        await chat.sendStateTyping();
 
-    // استقبال الرسائل والرد عبر Gemini
-    sock.ev.on('messages.upsert', async (m) => {
-        const msg = m.messages[0];
-        if (!msg.message || msg.key.fromMe) return;
+        // إرسال رسالة الزبون إلى Gemini
+        const result = await model.generateContent(msg.body);
+        const reply = result.response.text();
 
-        const sender = msg.key.remoteJid;
-        const textMessage = msg.message.conversation || msg.message.extendedTextMessage?.text;
+        // إرسال الرد للزبون
+        await msg.reply(reply);
+    } catch (error) {
+        console.error('خطأ أثناء معالجة الرسالة:', error);
+    }
+});
 
-        if (!textMessage) return;
-
-        try {
-            console.لتلقي الرسالة: ${textMessage} من ${sender}`);
-
-            // استدعاء موديل جيميناي مع System Instruction
-            const response = await ai.models.generateContent({
-                model: 'gemini-2.5-flash',
-                contents: textMessage,
-                config: {
-                    systemInstruction: systemInstruction,
-                }
-            });
-
-            const replyText = response.text || 'أهلاً وسهلاً فيك، نورت لوز وسكر 💙';
-
-            // الرد عبر الواتساب
-            await sock.sendMessage(sender, { text: replyText });
-        } catch (error) {
-            console.error('Error generating AI response:', error);
-        }
-    });
-}
-
-startBot();
+client.initialize();
